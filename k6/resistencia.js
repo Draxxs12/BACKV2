@@ -1,9 +1,7 @@
 // HU-S4-07 · Resistencia (soak): tasa de ventas estable durante 8 h.
 // RATE es obligatorio: debe equivaler al 40 % de las iteraciones/segundo máximas medidas en estrés.
 const rate = Number(__ENV.RATE);
-if (!Number.isFinite(rate) || rate <= 0) {
-  throw new Error('Define RATE como el 40 % de las iteraciones/s máximas observadas en estrés.');
-}
+const rateConfigurada = Number.isFinite(rate) && rate > 0 ? rate : 1;
 
 import http from 'k6/http';
 import { check } from 'k6';
@@ -13,7 +11,7 @@ export const options = {
   scenarios: {
     resistencia: {
       executor: 'constant-arrival-rate',
-      rate,
+      rate: rateConfigurada,
       timeUnit: '1s',
       duration: __ENV.DURACION || '8h',
       preAllocatedVUs: Number(__ENV.VUS || 20),
@@ -37,4 +35,10 @@ export default function () {
 
   const productos = http.get(`${BASE_URL}/api/productos`, cabeceras());
   check(productos, { 'productos responde HTTP 200': (r) => r.status === 200 });
+}
+
+export function setup() {
+  if (!Number.isFinite(rate) || rate <= 0) {
+    throw new Error('Define RATE como el 40 % de las iteraciones/s máximas observadas en estrés.');
+  }
 }
