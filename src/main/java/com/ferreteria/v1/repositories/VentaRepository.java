@@ -21,6 +21,16 @@ public interface VentaRepository extends JpaRepository<Venta, Integer> {
     List<Venta> findByUsuarioId(Integer usuarioId);
     List<Venta> findByEstado(Venta.EstadoVenta estado);
 
+    @Query("SELECT FUNCTION('DATE', v.createdAt), COALESCE(SUM(v.total), 0) "
+            + "FROM Venta v "
+            + "WHERE v.estado = com.ferreteria.v1.models.Venta.EstadoVenta.Completada "
+            + "AND v.createdAt >= :desde AND v.createdAt < :hasta "
+            + "GROUP BY FUNCTION('DATE', v.createdAt) "
+            + "ORDER BY FUNCTION('DATE', v.createdAt)")
+    List<Object[]> sumarVentasCompletadasPorDia(
+            @Param("desde") LocalDateTime desde,
+            @Param("hasta") LocalDateTime hasta);
+
     @Query("SELECT v.createdAt AS fecha, v.numeroComprobante AS comprobante, "
             + "COALESCE(c.nombre, 'Cliente General') AS cliente, v.total AS total "
             + "FROM Venta v LEFT JOIN v.cliente c "
