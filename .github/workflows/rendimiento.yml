@@ -114,6 +114,9 @@ jobs:
             carga)        FILE=k6/busqueda_productos.js ;;
             pico)         FILE=k6/venta_pico.js ;;
             estres)       FILE=k6/estres.js ;;
+            login)        FILE=k6/login_carga.js ;;
+            dashboard)    FILE=k6/dashboard_volumen.js ;;
+            reportes)     FILE=k6/reportes_volumen.js ;;
             concurrencia) FILE=k6/stock_concurrente.js ;;
             *) echo "Escenario no reconocido: $ESCENARIO"; exit 1 ;;
           esac
