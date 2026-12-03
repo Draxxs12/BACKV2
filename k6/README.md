@@ -77,7 +77,7 @@ SELECT COUNT(*) FROM detalle_venta WHERE producto_id = 1;                  -- de
 SELECT COUNT(*) FROM inventario WHERE producto_id = 1 AND tipo = 'Salida'; -- línea base + 50
 ```
 
-El controller convierte RuntimeException en HTTP 400. Por eso el contador de rechazos puede incluir causas distintas a stock insuficiente (por ejemplo, comprobante duplicado o timeout); las invariantes SQL y el log del backend determinan si la prueba pasó realmente.
+El controller convierte RuntimeException en HTTP 400. El escenario cuenta solo 400 como rechazo de negocio; 5xx y otros códigos (401/403/404/429, 3xx o fallo de transporte) hacen fallar los umbrales. Aun así, un 400 puede deberse a comprobante duplicado o timeout, no necesariamente a stock insuficiente; las invariantes SQL y el log del backend determinan si la prueba pasó realmente.
 
 ## Resistencia de 8 horas
 
