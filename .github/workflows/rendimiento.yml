@@ -32,6 +32,7 @@ jobs:
       DB_PASS: pruebas
       # Cuenta efímera creada en la base de datos aislada de este job.
       EMAIL: ci-admin@ferreteria.test
+      SPRING_PROFILES_ACTIVE: test
       MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: 'true'
       ESCENARIO: ${{ github.event.inputs.escenario || (github.event_name == 'schedule' && 'carga' || (((github.event_name == 'pull_request' && (github.head_ref == 'test/hus4-03-concurrencia' || github.head_ref == 'fix/validar-concurrencia-en-pr')) || github.ref_name == 'test/hus4-03-concurrencia') && 'concurrencia' || 'humo')) }}
     steps:
@@ -69,18 +70,33 @@ jobs:
             echo "El backend no quedó listo (último código: ${CODIGO:-sin respuesta}). Últimas líneas de backend.log:"
             tail -80 backend.log; exit 1
           fi
+      - name: Generar hash para contraseña de administrador efímero
+        run: |
+          ./mvnw -B -q dependency:build-classpath -Dmdep.outputFile=perf-classpath.txt
+          cat > PasswordHash.java <<'JAVA'
+          import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+          public class PasswordHash {
+            public static void main(String[] args) {
+              System.out.println(new BCryptPasswordEncoder().encode("PerfTest_2026!"));
+            }
+          }
+          JAVA
+          javac -cp "target/classes:$(cat perf-classpath.txt)" PasswordHash.java
+          HASH=$(java -cp ".:target/classes:$(cat perf-classpath.txt)" PasswordHash)
+          echo "CI_PASSWORD_HASH=$HASH" >> "$GITHUB_ENV"
+          rm -f PasswordHash.java PasswordHash.class perf-classpath.txt
       - name: Crear administrador efímero para pruebas
         env:
           MYSQL_PWD: pruebas
         run: |
-          mysql --protocol=TCP -h127.0.0.1 -uroot tienda_db <<'SQL'
+          mysql --protocol=TCP -h127.0.0.1 -uroot tienda_db <<SQL
           INSERT INTO usuarios (nombre, email, password_hash, rol_id, activo, created_at, registrado_por)
           SELECT 'Administrador CI', 'ci-admin@ferreteria.test',
-                 (SELECT password_hash FROM usuarios WHERE activo = 1 ORDER BY id LIMIT 1),
+                 '$CI_PASSWORD_HASH',
                  r.id, TRUE, NOW(), 'CI'
           FROM roles r
           WHERE r.nombre = 'Administrador'
-          ON DUPLICATE KEY UPDATE rol_id = VALUES(rol_id), activo = TRUE;
+          ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), rol_id = VALUES(rol_id), activo = TRUE;
           SQL
           ROL=$(mysql --protocol=TCP -N -h127.0.0.1 -uroot tienda_db -e "SELECT UPPER(r.nombre) FROM usuarios u JOIN roles r ON r.id = u.rol_id WHERE u.email = 'ci-admin@ferreteria.test' AND u.activo = 1 LIMIT 1;")
           if [ "$ROL" != "ADMINISTRADOR" ]; then
@@ -102,12 +118,46 @@ jobs:
           else
             mysql --protocol=TCP -h127.0.0.1 -uroot tienda_db -e "UPDATE productos SET stock = 1000000 WHERE id = 1;"
           fi
+      - name: Preparar 20 000 productos para búsqueda
+        if: env.ESCENARIO == 'carga'
+        env:
+          MYSQL_PWD: pruebas
+        run: |
+          mysql --protocol=TCP -h127.0.0.1 -uroot tienda_db < k6/seed_busqueda_20k.sql
+          PRODUCTOS=$(mysql --protocol=TCP -N -h127.0.0.1 -uroot tienda_db -e "SELECT COUNT(*) FROM productos WHERE codigo LIKE 'CI-PERF-%';")
+          echo "Productos preparados para búsqueda: $PRODUCTOS"
+          test "$PRODUCTOS" -ge 20000
+      - name: Preparar 5 000 productos y 50 000 ventas para dashboard
+        if: env.ESCENARIO == 'dashboard'
+        env:
+          MYSQL_PWD: pruebas
+        run: |
+          mysql --protocol=TCP -h127.0.0.1 -uroot tienda_db < k6/seed_dashboard_5k_productos.sql
+          mysql --protocol=TCP -h127.0.0.1 -uroot tienda_db < k6/seed_dashboard_50k.sql
+          PRODUCTOS=$(mysql --protocol=TCP -N -h127.0.0.1 -uroot tienda_db -e "SELECT COUNT(*) FROM productos WHERE codigo LIKE 'PERF-DASH-P-%';")
+          VENTAS=$(mysql --protocol=TCP -N -h127.0.0.1 -uroot tienda_db -e "SELECT COUNT(*) FROM ventas WHERE numero_comprobante LIKE 'PERF-DASH-%';")
+          echo "Productos dashboard: $PRODUCTOS; ventas dashboard: $VENTAS"
+          test "$PRODUCTOS" -ge 5000
+          test "$VENTAS" -ge 50000
       - uses: grafana/setup-k6-action@v1
+      - name: Validar sintaxis de todos los escenarios k6
+        run: |
+          for FILE in k6/*.js; do
+            [ "$FILE" = "k6/comun.js" ] && continue
+            if [ "$FILE" = "k6/resistencia.js" ]; then
+              RATE=1 k6 inspect --include-system-env-vars "$FILE" >/dev/null
+            else
+              k6 inspect "$FILE" >/dev/null
+            fi
+            echo "Sintaxis OK: $FILE"
+          done
       - name: Ejecutar escenario k6
         env:
           PRODUCTO_ID: '1'
           CLIENTE_ID: '1'
           USUARIO_ID: '1'
+          EMAIL: ci-admin@ferreteria.test
+          PASSWORD: PerfTest_2026!
         run: |
           case "$ESCENARIO" in
             humo)         FILE=k6/humo.js ;;
@@ -135,6 +185,21 @@ jobs:
           test "$STOCK" = "0"
           test "$VENTAS_NUEVAS" = "50"
           test "$SALIDAS_NUEVAS" = "50"
+      - name: Validar datasets de rendimiento en MySQL efímero
+        if: github.event_name == 'pull_request'
+        env:
+          MYSQL_PWD: pruebas
+        run: |
+          mysql --protocol=TCP -h127.0.0.1 -uroot tienda_db < k6/seed_busqueda_20k.sql
+          mysql --protocol=TCP -h127.0.0.1 -uroot tienda_db < k6/seed_dashboard_5k_productos.sql
+          mysql --protocol=TCP -h127.0.0.1 -uroot tienda_db < k6/seed_dashboard_50k.sql
+          BUSQUEDA=$(mysql --protocol=TCP -N -h127.0.0.1 -uroot tienda_db -e "SELECT COUNT(*) FROM productos WHERE codigo LIKE 'CI-PERF-%';")
+          PRODUCTOS=$(mysql --protocol=TCP -N -h127.0.0.1 -uroot tienda_db -e "SELECT COUNT(*) FROM productos WHERE codigo LIKE 'PERF-DASH-P-%';")
+          VENTAS=$(mysql --protocol=TCP -N -h127.0.0.1 -uroot tienda_db -e "SELECT COUNT(*) FROM ventas WHERE numero_comprobante LIKE 'PERF-DASH-%';")
+          echo "Dataset búsqueda=$BUSQUEDA; productos dashboard=$PRODUCTOS; ventas dashboard=$VENTAS"
+          test "$BUSQUEDA" -ge 20000
+          test "$PRODUCTOS" -ge 5000
+          test "$VENTAS" -ge 50000
       - uses: actions/upload-artifact@v7
         if: always()
         with:
