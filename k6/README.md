@@ -1,66 +1,99 @@
 # Pruebas de rendimiento (Sprint 4)
 
-Escenarios k6, mapeos WireMock y flujos de GitHub Actions del Sprint 4. Los umbrales son **propuestas**: el Product Owner debe aprobarlos antes de ejecutar. Nada de esto se ejecutó todavía contra el sistema real.
+Escenarios k6 para Sprint 4. Los umbrales son criterios propuestos y deben aprobarse con el Product Owner. La configuración de GitHub Actions prepara datos en una base MySQL efímera; eso no equivale a una ejecución de rendimiento en producción.
 
-| Archivo | Para qué sirve | Historia |
+| Archivo | Propósito | Historia |
 |---|---|---|
-| `humo.js` | Humo (3 usuarios, 30 s) en cada Pull Request | todas |
-| `login_carga.js` | 30 inicios de sesión en 1 minuto | HU-S4-01 |
-| `venta_pico.js` | Rampa de 5 a 100 usuarios en 10 s sobre `POST /api/ventas` | HU-S4-02 |
-| `stock_concurrente.js` | 100 ventas simultáneas contra stock 50 | HU-S4-03 |
-| `dashboard_volumen.js` | Lecturas que usa el dashboard con 50 000 ventas | HU-S4-04 |
-| `busqueda_productos.js` | Búsqueda por nombre con 50 usuarios | HU-S4-05 |
-| `reportes_volumen.js` | Libro Mayor y Auditoría de Stock con 10 usuarios; p95 propuesto < 2 s | HU-S4-06 |
-| `estres.js` | Escalones de carga hasta el punto de quiebre | HU-S4-06, 08 |
-| `resistencia.js` | Carga constante de 8 h al 40 % de la capacidad | HU-S4-07 |
-| `generar_token.py` | Genera un JWT de administrador sin pasar por el correo MFA | todas |
-| `../wiremock/mappings/` | Groq y Gmail lentos (30 s) o con error 500 | HU-S4-08 |
+| `humo.js` | 3 VUs durante 30 s; health y productos | todas |
+| `login_carga.js` | 30 intentos de login por minuto con MFA simulado | HU-S4-01 |
+| `venta_pico.js` | Línea base, pico de 100 VUs, meseta y recuperación | HU-S4-02 |
+| `stock_concurrente.js` | 100 solicitudes concurrentes contra stock 50 | HU-S4-03 |
+| `dashboard_volumen.js` | Lecturas con 50 000 ventas y 5 000 productos preparados | HU-S4-04 |
+| `busqueda_productos.js` | Búsqueda con 50 VUs y 20 000 productos | HU-S4-05 |
+| `reportes_volumen.js` | Libro Mayor y Auditoría de Stock; p95 propuesto < 2 s | HU-S4-06 |
+| `estres.js` | Escalones de carga y medición de recuperación | HU-S4-06, 08 |
+| `resistencia.js` | Tasa constante durante 8 h; RATE = 40 % de capacidad medida | HU-S4-07 |
+| `generar_token.py` | JWT de administrador para escenarios de carga | todas |
 
-## Token (la seguridad por roles lo exige)
-`SecurityConfig` restringe las rutas de negocio por rol. Los endpoints `/actuator/health/**` quedan públicos para las sondas de infraestructura; las métricas y demás endpoints de Actuator siguen protegidos. Los escenarios mezclan ventas, productos, compras y reportes, así que el token debe ser de un usuario **Administrador activo**.
+## Seguridad y token
 
-El login real pide un código enviado por correo. Para las pruebas se genera el token con la misma clave del backend:
+Las rutas de negocio están restringidas por rol. Usa un administrador de una base aislada de pruebas. No uses tokens ni contraseñas de producción y no guardes el token en el repositorio.
+
+Para generar un token local con la misma clave Base64 que usa el backend:
 
 ```powershell
-$env:JWT_SECRET = "<la misma clave Base64 de jwt.secret del backend>"
-$env:EMAIL      = "<correo de un Administrador activo de la base de pruebas>"
+$env:JWT_SECRET = "<jwt.secret Base64 de la base de pruebas>"
+$env:EMAIL      = "<correo del administrador de pruebas>"
+$env:HORAS      = "9"  # necesario para una prueba de 8 h
 $env:TOKEN      = python k6\generar_token.py
 ```
 
-El token dura 4 h (el backend usa 8 h). Para la resistencia de 8 h, genera uno con `$env:HORAS = 9` o renuévalo.
+El token de la aplicación normalmente dura 8 h; el generador usa 4 h por defecto. Para resistencia usa al menos 9 h o renueva el token antes de que expire.
 
-## Ejecutar un escenario (PowerShell, Java 17)
-1. Levanta MySQL y el backend con Java 17 (`$env:JAVA_HOME` apuntando al JDK 17). `DataInitializer` crea datos de ejemplo al arrancar; para volumen usa `fase2Ferreteria.sql` u otro generador de datos de prueba.
-2. Genera el token (arriba) e instala k6: `winget install k6`.
-3. Ejecuta, por ejemplo:
-   `k6 run -e BASE_URL=http://localhost:8080 -e PRODUCTO_ID=1 -e CLIENTE_ID=1 -e USUARIO_ID=1 k6\venta_pico.js`
-4. Si un umbral falla, k6 termina con código distinto de 0: así el pipeline marca el job como fallido.
+## Preparar y ejecutar localmente (PowerShell)
 
-`venta_pico.js`, `estres.js` y `resistencia.js` venden el mismo producto muchas veces: antes de correrlos sube su stock (`UPDATE productos SET stock = 1000000 WHERE id = 1;`) o se agotará y los rechazos contarán como errores.
+1. Inicia MySQL y el backend con el perfil apropiado. Para login, usa `SPRING_PROFILES_ACTIVE=test` para simular la entrega MFA sin Gmail.
+2. Instala k6: `winget install k6`.
+3. Para búsqueda de 20 000 productos, ejecuta en una BD de pruebas:
+   `mysql -u root -p tienda_db < k6\seed_busqueda_20k.sql`.
+4. Para dashboard, ejecuta `k6\seed_dashboard_5k_productos.sql` y `k6\seed_dashboard_50k.sql` en la misma BD de pruebas.
+5. Configura `BASE_URL`, `TOKEN`, `PRODUCTO_ID`, `CLIENTE_ID` y `USUARIO_ID` según los registros de esa base.
 
-## Ejecutar HU-S4-03 desde GitHub Actions
+Ejemplo de venta pico:
 
-En **Actions → Rendimiento → Run workflow**, selecciona `concurrencia`. El job prepara el producto `id = 1` con stock 50, registra los conteos iniciales, ejecuta 100 solicitudes simultáneas de una unidad y valida automáticamente que queden 50 ventas rechazadas, stock 0, 50 detalles nuevos y 50 movimientos de salida nuevos. Si cualquiera de estas invariantes no se cumple, el job falla. Esta ejecución usa una base MySQL efímera de CI; no modifica datos de producción.
-
-## Verificación SQL de HU-S4-03 (después de `stock_concurrente.js`)
-Antes de ejecutar deja el producto con stock **exactamente 50** (`UPDATE productos SET stock = 50 WHERE id = 1;`). Después:
-
-```sql
-SELECT stock FROM productos WHERE id = 1;                                      -- debe ser 0
-SELECT COUNT(*) FROM detalle_venta WHERE producto_id = 1;                      -- debe ser 50
-SELECT COUNT(*) FROM inventario WHERE producto_id = 1 AND tipo = 'Salida';     -- debe ser 50
+```powershell
+$env:BASE_URL = "http://localhost:8080"
+$env:TOKEN = "<token de pruebas>"
+$env:PRODUCTO_ID = "1"
+$env:CLIENTE_ID = "1"
+$env:USUARIO_ID = "1"
+k6 run k6\venta_pico.js
 ```
 
-`VentaController` convierte **cualquier** `RuntimeException` en HTTP 400. Por eso el script cuenta como "rechazo" tanto el stock insuficiente como un posible choque de número de comprobante (`numero_comprobante` es único) o un tiempo de espera del bloqueo. Si `ventas_confirmadas` no llega a 50 aunque el stock alcanzaba, el árbitro es el SQL de arriba y el registro del backend.
+Los escenarios `venta_pico.js`, `estres.js` y `resistencia.js` consumen stock del producto configurado. Usa un producto aislado con stock suficiente para la duración prevista. La base de CI es efímera y el workflow prepara el stock automáticamente.
 
-## Lo que falta decidir o construir
-- **Correo simulado (HU-S4-01 y 08):** `EmailService` ahora depende de `CodigoEmailSender`. En producción se usa `GmailCodigoEmailSender`; al activar `SPRING_PROFILES_ACTIVE=test` se carga `TestCodigoEmailSender`, que simula la entrega sin contactar Gmail ni registrar códigos MFA. Para ejecutar `login_carga.js`, inicia el backend con ese perfil y define `EMAIL` y `PASSWORD` de un usuario administrador de la base de pruebas. El escenario solo mide la respuesta del login; no valida la recepción real del correo.
-- **Groq:** `ia.api.url` sí es configurable: apúntalo a WireMock (`http://localhost:8089/openai/v1/chat/completions`).
-- **Resistencia de 8 h:** los ejecutores gratuitos de GitHub limitan cada job a 6 h; ejecútala en una máquina dedicada.
-- **SonarCloud:** reemplaza `TU_ORGANIZACION` y `TU_PROYECTO_BACKEND` en `sonar-project.properties` y agrega el paso de análisis cuando tengas el `SONAR_TOKEN`.
+## GitHub Actions
 
-## Secretos que necesita el flujo `rendimiento.yml`
-| Secreto | Valor |
-|---|---|
-| `JWT_SECRET_PRUEBAS` | Clave Base64 de al menos 32 bytes, solo para CI (`openssl rand -base64 48`) |
-| `EMAIL_ADMIN_PRUEBAS` | Correo de un Administrador que `DataInitializer` crea al arrancar |
+En **Actions → Rendimiento → Run workflow**, selecciona el escenario. El workflow activa el perfil `test`, crea un administrador efímero con contraseña de CI, genera un JWT de prueba y simula el envío MFA. No contacta Gmail. El usuario y la base se eliminan al terminar el job.
+
+- `carga`: inserta y valida al menos 20 000 productos.
+- `dashboard`: inserta y valida al menos 5 000 productos y 50 000 ventas.
+- `concurrencia`: fija stock 50, ejecuta 100 solicitudes y valida stock 0, 50 detalles nuevos y 50 movimientos de salida.
+- `login`: mide la respuesta de login y la emisión del challenge; no valida la entrega real del correo.
+
+## HU-S4-03: verificación SQL de concurrencia
+
+Antes de una ejecución local, deja el producto con stock **exactamente 50**:
+
+```sql
+UPDATE productos SET stock = 50 WHERE id = 1;
+```
+
+Después de la prueba:
+
+```sql
+SELECT stock FROM productos WHERE id = 1;                                  -- esperado: 0
+SELECT COUNT(*) FROM detalle_venta WHERE producto_id = 1;                  -- debe coincidir con la línea base + 50
+SELECT COUNT(*) FROM inventario WHERE producto_id = 1 AND tipo = 'Salida'; -- línea base + 50
+```
+
+El controller convierte RuntimeException en HTTP 400. Por eso el contador de rechazos puede incluir causas distintas a stock insuficiente (por ejemplo, comprobante duplicado o timeout); las invariantes SQL y el log del backend determinan si la prueba pasó realmente.
+
+## Resistencia de 8 horas
+
+GitHub-hosted runners tienen límite de ejecución inferior a 8 h; ejecuta este escenario en una máquina dedicada. Mide primero la capacidad máxima en estrés y calcula `RATE = 0.4 × iteraciones/segundo máximas`. Pasa RATE explícitamente:
+
+```powershell
+$env:RATE = "4"       # ejemplo solamente: reemplazar por el 40 % medido
+$env:DURACION = "8h"
+$env:VUS = "20"
+$env:MAX_VUS = "100"
+k6 run k6\resistencia.js
+```
+
+El valor `4` es ilustrativo, no una capacidad ya medida. Si k6 informa que faltan VUs, aumenta `MAX_VUS`; no cambies RATE sin documentar el criterio.
+
+## HU-S4-08: dependencias externas
+
+Para probar respuestas lentas o errores de Groq, configura `ia.api.url` hacia WireMock (`http://localhost:8089/openai/v1/chat/completions`) y usa los mappings de `wiremock/mappings/`. No se debe medir una dependencia externa real si el objetivo es aislar el rendimiento del backend.
+
