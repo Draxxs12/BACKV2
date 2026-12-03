@@ -185,6 +185,21 @@ jobs:
           test "$STOCK" = "0"
           test "$VENTAS_NUEVAS" = "50"
           test "$SALIDAS_NUEVAS" = "50"
+      - name: Validar datasets de rendimiento en MySQL efímero
+        if: github.event_name == 'pull_request'
+        env:
+          MYSQL_PWD: pruebas
+        run: |
+          mysql --protocol=TCP -h127.0.0.1 -uroot tienda_db < k6/seed_busqueda_20k.sql
+          mysql --protocol=TCP -h127.0.0.1 -uroot tienda_db < k6/seed_dashboard_5k_productos.sql
+          mysql --protocol=TCP -h127.0.0.1 -uroot tienda_db < k6/seed_dashboard_50k.sql
+          BUSQUEDA=$(mysql --protocol=TCP -N -h127.0.0.1 -uroot tienda_db -e "SELECT COUNT(*) FROM productos WHERE codigo LIKE 'CI-PERF-%';")
+          PRODUCTOS=$(mysql --protocol=TCP -N -h127.0.0.1 -uroot tienda_db -e "SELECT COUNT(*) FROM productos WHERE codigo LIKE 'PERF-DASH-P-%';")
+          VENTAS=$(mysql --protocol=TCP -N -h127.0.0.1 -uroot tienda_db -e "SELECT COUNT(*) FROM ventas WHERE numero_comprobante LIKE 'PERF-DASH-%';")
+          echo "Dataset búsqueda=$BUSQUEDA; productos dashboard=$PRODUCTOS; ventas dashboard=$VENTAS"
+          test "$BUSQUEDA" -ge 20000
+          test "$PRODUCTOS" -ge 5000
+          test "$VENTAS" -ge 50000
       - uses: actions/upload-artifact@v7
         if: always()
         with:
