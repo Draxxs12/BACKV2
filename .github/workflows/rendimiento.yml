@@ -102,6 +102,27 @@ jobs:
           else
             mysql --protocol=TCP -h127.0.0.1 -uroot tienda_db -e "UPDATE productos SET stock = 1000000 WHERE id = 1;"
           fi
+      - name: Preparar 20 000 productos para búsqueda
+        if: env.ESCENARIO == 'carga'
+        env:
+          MYSQL_PWD: pruebas
+        run: |
+          mysql --protocol=TCP -h127.0.0.1 -uroot tienda_db < k6/seed_busqueda_20k.sql
+          PRODUCTOS=$(mysql --protocol=TCP -N -h127.0.0.1 -uroot tienda_db -e "SELECT COUNT(*) FROM productos WHERE codigo LIKE 'CI-PERF-%';")
+          echo "Productos preparados para búsqueda: $PRODUCTOS"
+          test "$PRODUCTOS" -ge 20000
+      - name: Preparar 5 000 productos y 50 000 ventas para dashboard
+        if: env.ESCENARIO == 'dashboard'
+        env:
+          MYSQL_PWD: pruebas
+        run: |
+          mysql --protocol=TCP -h127.0.0.1 -uroot tienda_db < k6/seed_dashboard_5k_productos.sql
+          mysql --protocol=TCP -h127.0.0.1 -uroot tienda_db < k6/seed_dashboard_50k.sql
+          PRODUCTOS=$(mysql --protocol=TCP -N -h127.0.0.1 -uroot tienda_db -e "SELECT COUNT(*) FROM productos WHERE codigo LIKE 'PERF-DASH-P-%';")
+          VENTAS=$(mysql --protocol=TCP -N -h127.0.0.1 -uroot tienda_db -e "SELECT COUNT(*) FROM ventas WHERE numero_comprobante LIKE 'PERF-DASH-%';")
+          echo "Productos dashboard: $PRODUCTOS; ventas dashboard: $VENTAS"
+          test "$PRODUCTOS" -ge 5000
+          test "$VENTAS" -ge 50000
       - uses: grafana/setup-k6-action@v1
       - name: Ejecutar escenario k6
         env:
