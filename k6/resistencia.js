@@ -1,5 +1,10 @@
 // HU-S4-07 · Resistencia (soak): tasa de ventas estable durante 8 h.
- // RATE debe ser el 40 % de las iteraciones/segundo máximas medidas en estrés.
+// RATE es obligatorio: debe equivaler al 40 % de las iteraciones/segundo máximas medidas en estrés.
+const rate = Number(__ENV.RATE);
+if (!Number.isFinite(rate) || rate <= 0) {
+  throw new Error('Define RATE como el 40 % de las iteraciones/s máximas observadas en estrés.');
+}
+
 import http from 'k6/http';
 import { check } from 'k6';
 import { BASE_URL, cabeceras, ventaDeUnaUnidad } from './comun.js';
@@ -8,7 +13,7 @@ export const options = {
   scenarios: {
     resistencia: {
       executor: 'constant-arrival-rate',
-      rate: Number(__ENV.RATE || 10),
+      rate,
       timeUnit: '1s',
       duration: __ENV.DURACION || '8h',
       preAllocatedVUs: Number(__ENV.VUS || 20),
