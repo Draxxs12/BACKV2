@@ -1,5 +1,7 @@
 package com.ferreteria.v1.controllers;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -39,6 +41,46 @@ public class VentaController {
     @GetMapping
     public List<Venta> listar() {
         return ventaService.listarTodas();
+    }
+
+    /**
+     * Resumen agregado para el dashboard. Evita enviar/serializar todas las ventas
+     * al navegador; la base de datos calcula los totales de los últimos siete días.
+     */
+    @GetMapping("/dashboard")
+    public ResponseEntity<Map<String, Object>> resumenDashboard() {
+        LocalDate hoy = LocalDate.now();
+        LocalDate desde = hoy.minusDays(6);
+        LocalDate hastaExclusivo = hoy.plusDays(1);
+
+        List<Object[]> filas = ventaRepository.sumarVentasCompletadasPorDia(
+                desde.atStartOfDay(), hastaExclusivo.atStartOfDay());
+
+        Map<LocalDate, Double> totalesPorDia = new HashMap<>();
+        for (Object[] fila : filas) {
+            LocalDate fecha = LocalDate.parse(fila[0].toString());
+            double total = fila[1] instanceof Number numero ? numero.doubleValue() : 0.0;
+            totalesPorDia.put(fecha, total);
+        }
+
+        List<Map<String, Object>> ultimosSieteDias = new ArrayList<>();
+        double ventasHoy = 0.0;
+        for (int i = 0; i < 7; i++) {
+            LocalDate fecha = desde.plusDays(i);
+            double total = totalesPorDia.getOrDefault(fecha, 0.0);
+            Map<String, Object> item = new HashMap<>();
+            item.put("fecha", fecha.toString());
+            item.put("total", total);
+            ultimosSieteDias.add(item);
+            if (fecha.equals(hoy)) {
+                ventasHoy = total;
+            }
+        }
+
+        Map<String, Object> respuesta = new HashMap<>();
+        respuesta.put("ventasHoy", ventasHoy);
+        respuesta.put("ventasUltimos7Dias", ultimosSieteDias);
+        return ResponseEntity.ok(respuesta);
     }
 
     @GetMapping("/{id}")
