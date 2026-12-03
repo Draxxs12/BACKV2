@@ -145,7 +145,7 @@ jobs:
           for FILE in k6/*.js; do
             [ "$FILE" = "k6/comun.js" ] && continue
             if [ "$FILE" = "k6/resistencia.js" ]; then
-              RATE=1 k6 inspect "$FILE" >/dev/null
+              RATE=1 k6 inspect --include-system-env-vars "$FILE" >/dev/null
             else
               k6 inspect "$FILE" >/dev/null
             fi
