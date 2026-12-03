@@ -140,6 +140,17 @@ jobs:
           test "$PRODUCTOS" -ge 5000
           test "$VENTAS" -ge 50000
       - uses: grafana/setup-k6-action@v1
+      - name: Validar sintaxis de todos los escenarios k6
+        run: |
+          for FILE in k6/*.js; do
+            [ "$FILE" = "k6/comun.js" ] && continue
+            if [ "$FILE" = "k6/resistencia.js" ]; then
+              RATE=1 k6 inspect "$FILE" >/dev/null
+            else
+              k6 inspect "$FILE" >/dev/null
+            fi
+            echo "Sintaxis OK: $FILE"
+          done
       - name: Ejecutar escenario k6
         env:
           PRODUCTO_ID: '1'
